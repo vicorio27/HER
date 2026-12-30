@@ -9,6 +9,7 @@ Salir: Ctrl+C o di "adiós".
 """
 
 import base64
+import datetime
 import io
 import json
 import os
@@ -27,6 +28,7 @@ from piper import PiperVoice
 
 from memory import Memory
 from persona import Persona
+from wave_widget import WaveWidget
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -45,6 +47,9 @@ WAKE_MODEL = "hey_jarvis"
 WAKE_THRESHOLD = 0.55
 CHIME_PATH = r"voices\chime.wav"  # bip de presencia (como en la película)
 FAST_MODEL = "qwen3.5:0.8B"       # ruta rápida: frases cortas sin contexto
+WAVE_WIDGET = True                # onda flotante de presencia (estilo película)
+NIGHT_START, NIGHT_END = 22, 7    # modo noche:22:00 → 7:00
+NIGHT_VOLUME = 0.6                # volumen de voz de noche
 
 MIC_RATE = 16000                  # Hz del micrófono
 MIN_UTTERANCE_S = 0.4             # mín. duración para considerar frase
@@ -56,6 +61,13 @@ BARGE_IN_RMS = 1200               # umbral para poder interrumpirla hablando
 history = [{"role": "system", "content": ""}]   # system prompt lo arma Persona en main()
 playing = threading.Event()       # activo mientras habla la TTS
 interrupted = threading.Event()   # el usuario la cortó
+WAVE = None                       # widget de onda (se crea en main)
+
+
+def is_night():
+    """Modo noche: menos volumen, tono más suave."""
+    h = datetime.datetime.now().hour
+    return h >= NIGHT_START or h < NIGHT_END
 
 HISTORY_LIMIT = 12                # mensajes que recuerda (los más recientes)
 EXTRACT_EVERY = 4                 # extraer hechos + actualizar perfil cada N intercambios
@@ -155,6 +167,8 @@ def play_chime():
         with wave.open(CHIME_PATH, "rb") as wf:
             rate = wf.getframerate()
             data = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
+        if is_night():
+            data = (data.astype(np.float32) * NIGHT_VOLUME).astype(np.int16)
         sd.play(data, samplerate=rate)      # sin wait: seguimos grabando
     except Exception:
         pass
@@ -180,6 +194,11 @@ def listen(threshold, wakeword=None):
         while True:
             block = q.get(timeout=1)
             rms = float(np.sqrt(np.mean(np.square(block.astype(np.float32)))))
+
+            if WAVE:                             # onda reaccionando al mic
+                WAVE.set(rms / 2500.0,
+                         "wake" if state == "wake" else "listening")
+                WAVE.pump()
 
             if state == "wake":
                 # openwakeword trabaja en chunks de 1280 samples (80ms)
@@ -233,6 +252,8 @@ def listen(threshold, wakeword=None):
 def play_with_barge_in(audio, samplerate):
     """Reproduce audio; si el usuario empieza a hablar, lo corta."""
     interrupted.clear()
+    if WAVE:
+        WAVE.set(0.7, "speaking")
     level = {"max": 0.0}
 
     def mic_cb(indata, frames, time_info, status):
@@ -244,6 +265,8 @@ def play_with_barge_in(audio, samplerate):
         sd.play(audio, samplerate=samplerate)
         while sd.get_stream().active:
             time.sleep(0.05)
+            if WAVE:
+                WAVE.pump()
             if level["max"] > BARGE_IN_RMS:
                 sd.stop()
                 interrupted.set()
@@ -291,6 +314,8 @@ def synthesize(voice, text):
     with wave.open(buf, "rb") as wf:
         rate = wf.getframerate()
         data = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
+    if is_night():                      # de noche, voz más bajita
+        data = (data.astype(np.float32) * NIGHT_VOLUME).astype(np.int16)
     return data, rate
 
 
@@ -337,6 +362,9 @@ def ask_ollama(messages, model=None):
             for line in r.iter_lines():
                 if not line:
                     continue
+                if WAVE:
+                    WAVE.set(0.06, "thinking")
+                    WAVE.pump()
                 d = json.loads(line)
                 delta = d.get("message", {}).get("content", "")
                 if delta:
@@ -359,11 +387,13 @@ def ask_ollama(messages, model=None):
 
 # ───────────────────────── LOOP PRINCIPAL ─────────────────────────
 def main():
+    global WAVE
     print("cargando modelos...")
     whisper = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
     voices = {lang: PiperVoice.load(path) for lang, path in VOICE_PATHS.items()}
     current_lang = "es"
     wakeword = load_wakeword()
+    WAVE = WaveWidget() if WAVE_WIDGET else None
     mem = Memory()
     persona = Persona()
     history[0] = {"role": "system", "content": persona.system_prompt()}
@@ -376,6 +406,12 @@ def main():
             f"sola vez, sin ser intensa."
         )
         print(f"[memoria] 🌤️ sé que has estado pasándola algo mal: {mood[:80]}...")
+    if is_night():
+        history[0]["content"] += (
+            "\nES DE NOCHE: baja el tono — respuestas más cortas y suaves, "
+            "sin energía alta, casi en susurro."
+        )
+        print("[modo noche] 🌙 volumen reducido + tono suave")
     print(f"listo. cerebro={LLM_MODEL} | voces=es+en | idioma=auto | "
           f"memoria={mem.count} recuerdos | Ctrl+C para salir\n")
 
@@ -542,6 +578,8 @@ def main():
                 mem.extract_facts("\n".join(pending))
             except Exception:
                 pass
+        if WAVE:
+            WAVE.close()
 
 
 if __name__ == "__main__":
