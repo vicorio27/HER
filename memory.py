@@ -11,6 +11,7 @@ import json
 import re
 import sqlite3
 import sys
+import threading
 import time
 
 import numpy as np
@@ -38,9 +39,20 @@ def embed(texts):
     return r.json()["embeddings"]
 
 
+def _synced(fn):
+    """Serializa el acceso a la conexión SQLite entre hilos
+    (servidor web: to_thread + hilos de reflexión comparten la base)."""
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return fn(self, *args, **kwargs)
+    return wrapper
+
+
 class Memory:
     def __init__(self, db_path=DB_PATH):
-        self.con = sqlite3.connect(db_path)
+        # check_same_thread=False: se usa desde varios hilos; _lock lo serializa
+        self.con = sqlite3.connect(db_path, check_same_thread=False)
+        self._lock = threading.RLock()
         self.con.execute(
             "CREATE TABLE IF NOT EXISTS memories ("
             "  id INTEGER PRIMARY KEY,"
@@ -82,6 +94,7 @@ class Memory:
         self.con.commit()
 
     # ── guardar ──
+    @_synced
     def remember(self, text, kind="fact"):
         """Guarda un recuerdo (evita duplicados por similitud > 0.92)."""
         text = text.strip()
@@ -100,6 +113,7 @@ class Memory:
         return True
 
     # ── recuperar (RAG) ──
+    @_synced
     def add_utterance(self, text):
         """Guarda LITERALMENTE lo que dijo el usuario, con fecha.
         Capa bruta: aunque reflect() no lo juzgue importante, aquí vive."""
@@ -111,6 +125,7 @@ class Memory:
             (text, json.dumps(embed([text])[0])))
         self.con.commit()
 
+    @_synced
     def recall(self, query, k=4, min_sim=0.25):
         """Top-k recuerdos relevantes: hechos (memories) + lo que dijo
         literalmente (utterances), ambos por similitud de coseno."""
@@ -141,6 +156,7 @@ class Memory:
         return [label for _, label in results[:k]]
 
     # ── extracción automática de hechos ──
+    @_synced
     def extract_facts(self, fragment, model="qwen3.5:4b"):
         """El LLM decide qué de la conversación vale la pena recordar."""
         r = requests.post(
@@ -168,6 +184,7 @@ class Memory:
                 saved += 1
         return saved
 
+    @_synced
     def all_embeddings(self):
         rows = self.con.execute("SELECT embedding FROM memories").fetchall()
         return [np.array(json.loads(e[0]), dtype=np.float32) for e in rows]
@@ -219,6 +236,7 @@ class Memory:
         "Fragmento:\n{fragment}\n"
     )
 
+    @_synced
     def reflect(self, fragment, model="qwen3.5:4b"):
         """UNA pasada de LLM: clasifica (contenido/desahogo), puntúa "
         importancia y emoción, extrae facts + concerns, guarda momentos clave.
@@ -282,6 +300,7 @@ class Memory:
         return {"kind": kind, "importance": imp, "emotional": emo,
                 "summary": summary}
 
+    @_synced
     def extract_concerns(self, fragment, model="qwen3.5:4b"):
         """Detecta eventos/preocupaciones y marca resueltas las que ya pasaron."""
         import datetime
@@ -310,6 +329,7 @@ class Memory:
             return
         self._ingest_concerns(data)
 
+    @_synced
     def _ingest_concerns(self, data):
         """Guarda los concerns ya parseados (usado por reflect y extract)."""
         for rid in data.get("resolved", []):
@@ -352,6 +372,7 @@ class Memory:
                   + (f" (fecha: {due})" if due else ""))
         self.con.commit()
 
+    @_synced
     def recent_mood(self, days=3):
         """Último momento con alta carga emocional en los últimos N días.
         Para que sepa cómo has estado SIN preguntártelo cada vez."""
@@ -361,6 +382,7 @@ class Memory:
             (f"-{days} days",)).fetchone()
         return row[0] if row else None
 
+    @_synced
     def pick_followup(self):
         """¿Hay algo de lo que preguntar? Evento recién pasado o preocupación
         de >1 día, aún sin seguimiento. Máx. 1, para no ser intensa."""
@@ -390,11 +412,13 @@ class Memory:
             return {"id": best[0], "topic": best[1], "kind": best[2]}
         return None
 
+    @_synced
     def mark_followed_up(self, concern_id):
         self.con.execute("UPDATE concerns SET followed_up=1 WHERE id=?",
                          (concern_id,))
         self.con.commit()
 
     @property
+    @_synced
     def count(self):
         return self.con.execute("SELECT COUNT(*) FROM memories").fetchone()[0]

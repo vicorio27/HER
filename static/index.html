@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>H.E.R.</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='38' fill='%23e8503a'/></svg>">
+<style>
+  :root{
+    --bg:#0d0d0f; --panel:#141416; --line:#232326;
+    --accent:#e8503a; --coral:#ff8f70; --sand:#b09070;
+    --text:#e8e6e3; --dim:#8a8a8f;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  html,body{height:100%}
+  body{
+    background:var(--bg); color:var(--text);
+    font:15px/1.5 -apple-system,"Segoe UI",Roboto,sans-serif;
+    display:flex; flex-direction:column; overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+  header{
+    display:flex; align-items:center; gap:10px;
+    padding:14px 18px; border-bottom:1px solid var(--line);
+    background:linear-gradient(180deg,#131315,#0f0f11);
+  }
+  .logo{
+    font-size:15px; letter-spacing:.35em; font-weight:600;
+    color:var(--coral); text-transform:uppercase;
+  }
+  .spacer{flex:1}
+  .pill{
+    display:flex; align-items:center; gap:7px;
+    font-size:12px; color:var(--dim);
+    background:var(--panel); border:1px solid var(--line);
+    padding:5px 11px; border-radius:999px;
+  }
+  .dot{width:8px; height:8px; border-radius:50%; background:#3f3f44; transition:.25s}
+  .dot.listening{background:var(--accent); box-shadow:0 0 8px var(--accent)}
+  .dot.thinking{background:var(--sand); animation:pulse 1s infinite}
+  .dot.speaking{background:var(--coral); animation:pulse .5s infinite}
+  .dot.off{background:#5a2a24}
+  @keyframes pulse{50%{opacity:.35}}
+  #night{display:none; font-size:12px; color:#7f93c7; border:1px solid #2a3350;
+         background:#141a2a; padding:4px 10px; border-radius:999px}
+
+  #wave{width:100%; height:130px; display:block; background:#101012;
+        border-bottom:1px solid var(--line)}
+
+  #log{
+    flex:1; overflow-y:auto; padding:18px 18px 8px;
+    scroll-behavior:smooth;
+  }
+  .msg{max-width:78%; margin-bottom:12px; padding:10px 14px;
+       border-radius:14px; white-space:pre-wrap; word-break:break-word;
+       animation:in .25s ease both}
+  @keyframes in{from{opacity:0; transform:translateY(6px)}}
+  .msg.user{background:#1d1d21; border:1px solid var(--line);
+            margin-left:auto; border-bottom-right-radius:4px}
+  .msg.her{background:#191416; border:1px solid #2c1e1c;
+           border-bottom-left-radius:4px}
+  .msg.notify{border-color:#3a2a20; background:#1a1512}
+  .msg.sys{background:none; color:var(--dim); font-size:13px;
+           text-align:center; max-width:100%; padding:4px}
+  .who{font-size:10px; letter-spacing:.2em; text-transform:uppercase;
+       color:var(--dim); margin-bottom:3px}
+
+  #toasts{position:fixed; top:14px; right:14px; z-index:50;
+          display:flex; flex-direction:column; gap:8px; max-width:320px}
+  .toast{background:#1a1512; border:1px solid #3a2a20; color:var(--text);
+         padding:11px 14px; border-radius:12px; font-size:13px;
+         box-shadow:0 8px 24px rgba(0,0,0,.5); animation:in .3s ease both}
+  .toast b{color:var(--coral); display:block; font-size:11px;
+           letter-spacing:.15em; text-transform:uppercase; margin-bottom:2px}
+
+  footer{
+    display:flex; gap:10px; align-items:center;
+    padding:12px 16px calc(12px + env(safe-area-inset-bottom));
+    border-top:1px solid var(--line); background:#101012;
+  }
+  #mic{
+    width:52px; height:52px; border-radius:50%; flex:none;
+    border:1px solid #3a2a26; background:#1d1618; cursor:pointer;
+    font-size:20px; transition:.2s; color:var(--coral);
+  }
+  #mic.on{background:var(--accent); color:#fff; border-color:var(--accent);
+          box-shadow:0 0 0 0 rgba(232,80,58,.5); animation:ring 1.6s infinite}
+  @keyframes ring{70%{box-shadow:0 0 0 14px rgba(232,80,58,0)}100%{box-shadow:0 0 0 0 rgba(232,80,58,0)}}
+  #say{
+    flex:1; background:var(--panel); border:1px solid var(--line);
+    color:var(--text); padding:13px 16px; border-radius:999px;
+    font-size:15px; outline:none;
+  }
+  #say:focus{border-color:#3a3a40}
+  #send{
+    background:none; border:none; color:var(--dim); font-size:20px;
+    cursor:pointer; padding:8px;
+  }
+  #send:hover{color:var(--coral)}
+  #hint{position:absolute; left:50%; top:42%; transform:translate(-50%,-50%);
+        color:var(--dim); font-size:14px; text-align:center; pointer-events:none;
+        opacity:.85; transition:.4s}
+</style>
+</head>
+<body>
+
+<header>
+  <span class="logo">H.E.R.</span>
+  <span class="spacer"></span>
+  <span id="night">🌙 noche</span>
+  <span class="pill"><span class="dot off" id="dot"></span><span id="status">conectando…</span></span>
+</header>
+
+<canvas id="wave"></canvas>
+
+<div id="log">
+  <div class="msg sys" id="hint">Toca el micrófono y háblale — o escríbele.<br>Di <b>“Hey Jarvis”</b>… bueno, aquí ella siempre está escuchando.</div>
+</div>
+
+<div id="toasts"></div>
+
+<footer>
+  <button id="mic" title="Hablar">🎙️</button>
+  <input id="say" placeholder="Escríbele…" autocomplete="off">
+  <button id="send" title="Enviar">➤</button>
+</footer>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const log = $("#log");
+let ws = null, playCtx = null, playGain = null;
+let queue = [], current = null, awaiting = false;
+let serverState = "idle", lvl = 0, lvlTarget = 0, phase = 0;
+let micOn = false, micStream = null, proc = null;
+let myHerBubble = null;
+
+const COLORS = {idle:"#5a5a5f", listening:"#e8503a",
+                speaking:"#ff8f70", thinking:"#b09070"};
+const LABEL  = {idle:"en reposo", listening:"escuchando…",
+                thinking:"pensando…", speaking:"hablando"};
+
+/* ─────────── WebSocket ─────────── */
+function connect(){
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onopen = () => setStatus("idle");
+  ws.onclose = () => { setStatus("off"); setTimeout(connect, 2000); };
+  ws.onmessage = ev => {
+    if (typeof ev.data !== "string") return;
+    const m = JSON.parse(ev.data);
+    handlers[m.type] && handlers[m.type](m);
+  };
+}
+const handlers = {
+  hello(m){
+    if (m.night) $("#night").style.display = "inline";
+    sys(`conectada · cerebro ${m.model} · ${m.memories} recuerdos`);
+    setStatus("idle");
+  },
+  state(m){ setStatus(m.state); if (m.state === "idle") closeHer(); },
+  level(m){ lvlTarget = m.v; },
+  heard(m){ user(m.text); },
+  say(m){ her(m.text, false); enqueue(m); },
+  notify(m){ her(m.text, true); enqueue(m); toast("H.E.R.", m.text); notifyOS("H.E.R.", m.text); },
+  interrupt(){ stopPlayback(); closeHer(); sys("✋ la interrumpiste"); },
+  night(){ $("#night").style.display = "inline"; },
+};
+
+function setStatus(s){
+  serverState = s;
+  $("#dot").className = "dot " + s;
+  $("#status").textContent = LABEL[s] || s;
+}
+function sys(t){
+  const d = document.createElement("div");
+  d.className = "msg sys"; d.textContent = t; log.appendChild(d); scroll();
+}
+function user(t){
+  $("#hint") && $("#hint").remove();
+  const d = document.createElement("div");
+  d.className = "msg user"; d.textContent = t; log.appendChild(d); scroll();
+}
+function her(t, notify){
+  $("#hint") && $("#hint").remove();
+  if (!myHerBubble){
+    myHerBubble = document.createElement("div");
+    myHerBubble.className = "msg her" + (notify ? " notify" : "");
+    const w = document.createElement("div");
+    w.className = "who"; w.textContent = "her";
+    myHerBubble.appendChild(w);
+    log.appendChild(myHerBubble);
+  }
+  myHerBubble.appendChild(document.createTextNode(t + " "));
+  scroll();
+}
+function closeHer(){ myHerBubble = null; }
+function scroll(){ log.scrollTop = log.scrollHeight; }
+
+function toast(title, body){
+  const d = document.createElement("div");
+  d.className = "toast";
+  d.innerHTML = `<b>${title}</b>`;
+  d.appendChild(document.createTextNode(body));
+  $("#toasts").appendChild(d);
+  setTimeout(() => d.remove(), 6000);
+}
+function notifyOS(title, body){
+  if (!("Notification" in window)) return;
+  if (Notification.permission === "granted")
+    try { new Notification(title, {body}); } catch(e){}
+}
+
+/* ─────────── Audio: ella habla (Piper → navegador) ─────────── */
+function ensureCtx(){
+  if (!playCtx){
+    playCtx = new (window.AudioContext || window.webkitAudioContext)();
+    playGain = playCtx.createGain();
+    playGain.connect(playCtx.destination);
+  }
+  if (playCtx.state === "suspended") playCtx.resume();
+}
+function enqueue(m){
+  queue.push(m); awaiting = true; pump();
+}
+function pump(){
+  if (current || !queue.length){
+    if (!current && !queue.length && awaiting){
+      awaiting = false;
+      ws && ws.readyState === 1 && ws.send(JSON.stringify({type:"played"}));
+    }
+    return;
+  }
+  const m = queue.shift();
+  ensureCtx();
+  const bytes = Uint8Array.from(atob(m.audio), c => c.charCodeAt(0));
+  playCtx.decodeAudioData(bytes.buffer).then(buf => {
+    const src = playCtx.createBufferSource();
+    src.buffer = buf; src.connect(playGain);
+    current = src;
+    src.onended = () => { current = null; pump(); };
+    src.start();
+  }).catch(() => { current = null; pump(); });
+}
+function stopPlayback(){
+  queue = [];
+  if (current){
+    const s = current; current = null;
+    s.onended = null;
+    try { s.stop(); } catch(e){}
+  }
+  if (awaiting){
+    awaiting = false;
+    ws && ws.readyState === 1 && ws.send(JSON.stringify({type:"played"}));
+  }
+}
+// política de autoplay: el primer gesto desbloquea el audio pendiente
+document.addEventListener("click", () => { ensureCtx(); pump(); }, {once:true});
+
+/* ─────────── Micrófono: PCM16 @16k → servidor ─────────── */
+async function toggleMic(){
+  if (micOn){
+    micOn = false;
+    if (proc) proc.disconnect();
+    if (micStream) micStream.getTracks().forEach(t => t.stop());
+    $("#mic").classList.remove("on");
+    return;
+  }
+  try{
+    if ("Notification" in window && Notification.permission === "default")
+      Notification.requestPermission();
+    micStream = await navigator.mediaDevices.getUserMedia(
+      {audio:{echoCancellation:true, noiseSuppression:true}});
+    ensureCtx();
+    const src = playCtx.createMediaStreamSource(micStream);
+    proc = playCtx.createScriptProcessor(1024, 1, 1);
+    proc.onaudioprocess = e => {
+      if (!micOn || ws.readyState !== 1) return;
+      const f = e.inputBuffer.getChannelData(0);
+      const i16 = new Int16Array(f.length);
+      for (let i = 0; i < f.length; i++)
+        i16[i] = Math.max(-1, Math.min(1, f[i])) * 0x7FFF;
+      ws.send(i16.buffer);
+    };
+    src.connect(proc); proc.connect(playCtx.destination);
+    micOn = true;
+    $("#mic").classList.add("on");
+  } catch(err){
+    sys("✖ sin micrófono: " + err.message);
+  }
+}
+
+/* ─────────── Onda (estilo película) ─────────── */
+const cv = $("#wave"), cx = cv.getContext("2d");
+function resize(){ cv.width = cv.clientWidth * devicePixelRatio;
+                   cv.height = cv.clientHeight * devicePixelRatio; }
+addEventListener("resize", resize); resize();
+
+function draw(){
+  requestAnimationFrame(draw);
+  phase += 0.3;
+  lvl += (lvlTarget - lvl) * 0.18;
+  if (serverState !== "listening") lvlTarget *= 0.9;
+
+  const w = cv.width, h = cv.height, st = serverState;
+  cx.clearRect(0, 0, w, h);
+
+  let amp = 0.10, color = COLORS.idle;
+  if (st === "listening"){ amp = 0.14 + 0.86 * Math.min(lvl, 1); color = COLORS.listening; }
+  else if (st === "speaking"){ amp = 0.78 + 0.08 * Math.sin(phase * 0.7); color = COLORS.speaking; }
+  else if (st === "thinking"){ amp = 0.22 + 0.08 * Math.sin(phase * 0.35); color = COLORS.thinking; }
+  else amp = 0.10 + 0.05 * Math.sin(phase * 0.22);      // respiración
+
+  // eje tenue
+  cx.strokeStyle = "#1c1c20"; cx.lineWidth = devicePixelRatio;
+  cx.beginPath(); cx.moveTo(0, h/2); cx.lineTo(w, h/2); cx.stroke();
+
+  cx.strokeStyle = color; cx.lineWidth = 2 * devicePixelRatio;
+  cx.beginPath();
+  for (let x = 0; x <= w; x += 4 * devicePixelRatio){
+    const t = x / w;
+    const env = Math.pow(Math.sin(Math.PI * t), 1.5);   // se desvanece en bordes
+    const y = h/2 + (Math.sin(t * 14 + phase)
+                     + (st === "speaking" ? 0.4 * Math.sin(t * 31 + phase * 1.7) : 0))
+                    * h * 0.40 * amp * env;
+    x === 0 ? cx.moveTo(x, y) : cx.lineTo(x, y);
+  }
+  cx.stroke();
+}
+draw();
+
+/* ─────────── Controles ─────────── */
+$("#mic").onclick = toggleMic;
+function sendText(){
+  const v = $("#say").value.trim();
+  if (!v || !ws || ws.readyState !== 1) return;
+  $("#say").value = "";
+  user(v);
+  ws.send(JSON.stringify({type:"text", text:v}));
+}
+$("#send").onclick = sendText;
+$("#say").addEventListener("keydown", e => { if (e.key === "Enter") sendText(); });
+
+connect();
+</script>
+</body>
+</html>

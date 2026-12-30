@@ -6,3 +6,6 @@ openwakeword>=0.6
 sounddevice
 numpy
 requests
+fastapi
+uvicorn
+websockets        # tests del servidor web
