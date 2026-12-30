@@ -4,9 +4,12 @@ Asistente de voz local con personalidad adaptativa — inspirada en la película
 
 ## Qué hace
 
+- **Wake word**: di *"Hey Jarvis"* y ella activa con un chime suave de presencia (`WAKE_WORD = False` en `her.py` para el modo anterior)
 - **Conversa por voz**: micrófono (VAD por energía) → whisper → LLM → TTS, con interrupción tipo H.E.R. (hablas y se calla)
+- **Bilingüe**: detecta español/inglés por frase y te responde en el mismo idioma (voz `davefx` en español, `lessac` en inglés)
+- **Ruta rápida**: frases cortas sin contexto van al modelo `0.8B` (~1s de respuesta); lo demás al cerebro `4b`
 - **Recuerda**: RAG persistente con embeddings `bge-m3` — hechos de conversaciones pasadas + cada frase literal que dijiste, con fecha
-- **Ve**: saca foto con la cámara cuando se lo pides (*"mira…"*, *"¿qué ves?"*) y la describe
+- **Ve**: saca foto con la cámara cuando se lo pides (*"mira…"*, *"¿qué ves?"*, *"look…"*) y la describe
 - **Se acopla a ti**: analiza tu formalidad, humor, energía e intereses y ajusta su estilo (`profile.json`)
 - **Es proactiva**: detecta eventos con fecha y preocupaciones, y te pregunta una vez cuando toque — sin ser intensa
 - **Diferencia lo importante del desahogo**: clasifica cada intercambio (`contenido / desahogo / mixto`), puntúa importancia 0-10 y guarda momentos clave
@@ -23,6 +26,8 @@ Asistente de voz local con personalidad adaptativa — inspirada en la película
 ```powershell
 pip install -r requirements.txt
 python -m piper.download_voices es_ES-davefx-medium --download-dir voices
+python -m piper.download_voices en_US-lessac-medium --download-dir voices
+python gen_chime.py
 ```
 
 ## Uso
@@ -31,10 +36,11 @@ python -m piper.download_voices es_ES-davefx-medium --download-dir voices
 python her.py
 ```
 
-- Habla → te responde hablando; interrumpela hablando encima
-- *"recuerda que …"* → guardado directo
+- Di **"Hey Jarvis"** → chime → habla → te responde hablando; interrumpela hablando encima
+- Habla en **español o inglés** → responde en el mismo idioma con su voz correspondiente
+- *"recuerda que …"* / *"remember …"* → guardado directo
 - *"mira…"* / *"¿qué ves?"* → foto + descripción
-- *"adiós"* → se despide
+- *"adiós"* / *"bye"* → se despide
 - `Ctrl+C` → salir
 
 ## Tests
@@ -48,15 +54,17 @@ python test_memory.py     # RAG: guardar/recuperar/extraer
 python test_reflect.py    # contenido vs desahogo
 python test_concerns.py   # proactividad
 python test_persona.py    # perfil adaptativo
+python test_wake.py       # wake word ("Hey Jarvis")
 ```
 
 ## Arquitectura
 
 ```
-her.py        pipeline: VAD → whisper → Ollama → Piper (barge-in)
+her.py        pipeline: wake word → VAD → whisper → Ollama → Piper (barge-in)
 memory.py     SQLite + bge-m3: facts, utterances, concerns, moments (RAG)
 persona.py    personalidad base + espejo + perfil del usuario
-voices/       voces Piper (descargables)
+gen_chime.py  genera voices/chime.wav (presencia)
+voices/       voces Piper + chime (descargables/generables)
 memory.db     hechos, transcripciones, momentos, seguimientos
 profile.json  cómo habla el usuario (se auto-actualiza)
 conversations.jsonl  dataset para fine-tuning

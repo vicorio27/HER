@@ -2,6 +2,7 @@
 # (faster-whisper, sounddevice y requests ya suelen estar en miniconda)
 faster-whisper>=1.0
 piper-tts>=1.9
+openwakeword>=0.6
 sounddevice
 numpy
 requests

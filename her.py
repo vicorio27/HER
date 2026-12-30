@@ -11,6 +11,7 @@ Salir: Ctrl+C o di "adiós".
 import base64
 import io
 import json
+import os
 import queue
 import re
 import sys
@@ -34,7 +35,16 @@ if hasattr(sys.stdout, "reconfigure"):
 OLLAMA_URL = "http://localhost:11434/api/chat"
 LLM_MODEL = "qwen3.5:4b"          # cerebro principal (phi3 = alternativa más rápida)
 WHISPER_MODEL = "small"           # ya descargado en caché
-VOICE_PATH = r"voices\es_ES-davefx-medium.onnx"
+VOICE_PATHS = {                   # voz por idioma (Piper)
+    "es": r"voices\es_ES-davefx-medium.onnx",
+    "en": r"voices\en_US-lessac-medium.onnx",
+}
+SUPPORTED_LANGS = ("es", "en")
+WAKE_WORD = True                  # "hey jarvis" antes de hablar (False = como antes)
+WAKE_MODEL = "hey_jarvis"
+WAKE_THRESHOLD = 0.55
+CHIME_PATH = r"voices\chime.wav"  # bip de presencia (como en la película)
+FAST_MODEL = "qwen3.5:0.8B"       # ruta rápida: frases cortas sin contexto
 
 MIC_RATE = 16000                  # Hz del micrófono
 MIN_UTTERANCE_S = 0.4             # mín. duración para considerar frase
@@ -51,16 +61,52 @@ HISTORY_LIMIT = 12                # mensajes que recuerda (los más recientes)
 EXTRACT_EVERY = 4                 # extraer hechos + actualizar perfil cada N intercambios
 CONV_LOG = "conversations.jsonl"  # dataset acumulativo → fine-tuning futuro
 VISION_KEYWORDS = ("mira", "ves", "foto", "camara", "cámara", "imagen",
-                   "pantalla", "alrededor", "observa", "aspecto")
-REMEMBER_RE = re.compile(r"recu[eé]rd[ao]\b.*", re.IGNORECASE)  # "recuerda que..."
+                   "pantalla", "alrededor", "observa", "aspecto",
+                   "look", "see", "photo", "camera", "picture", "screen")
+REMEMBER_RE = re.compile(r"(recu[eé]rd[ao]|remember)\b.*", re.IGNORECASE)
 GREET_RE = re.compile(
-    r"^\s*(hola|hey|hello|buen[oa]s? (d[ií]as|tardes|noches)|qu[eé] tal)\b",
+    r"^\s*(hola|hey|hello|hi\b|yo\b|good (morning|afternoon|evening)"
+    r"|what'?s up|buen[oa]s? (d[ií]as|tardes|noches)|qu[eé] tal)\b",
+    re.IGNORECASE)
+GOODBYE_RE = re.compile(
+    r"\b(adiós|adios|hasta luego|chao|bye|goodbye|see you|see ya)\b",
     re.IGNORECASE)
 
 
-def followup_phrase(concern, energy):
+def translate_topic(topic, lang):
+    """Traduce un tema guardado (en español) al idioma activo."""
+    if lang == "es":
+        return topic
+    try:
+        r = requests.post(OLLAMA_URL, json={
+            "model": LLM_MODEL, "stream": False, "think": False,
+            "messages": [{"role": "user",
+                          "content": f"Traduce al inglés, solo la frase, sin "
+                                     f"comillas ni explicación: {topic}"}],
+            "options": {"num_predict": 40}}, timeout=60)
+        out = r.json()["message"]["content"].strip().strip('"')
+        return out or topic
+    except requests.RequestException:
+        return topic
+
+
+def followup_phrase(concern, energy, lang="es"):
     """Tono del seguimiento calibrado al perfil: ni frío ni intenso."""
     t = concern["topic"]
+    if lang != "es":
+        t = translate_topic(t, lang)
+        if concern["kind"] == "event":
+            if energy <= 4:
+                return f"How did {t} go?"
+            if energy <= 7:
+                return f"Hey, how did {t} go?"
+            return f"Hi! How was {t}? Hope it went well."
+        else:
+            if energy <= 4:
+                return f"How's {t} going?"
+            if energy <= 7:
+                return f"Hey, how's {t} going?"
+            return f"Hi! How's {t}? Hope it's gotten better."
     if concern["kind"] == "event":
         if energy <= 4:
             return f"¿Cómo te fue con {t}?"
@@ -87,11 +133,40 @@ def calibrate_noise(duration=0.5):
     return threshold
 
 
-def listen(threshold):
-    """Grabación continua: espera a que hables, corta al haber silencio."""
+def load_wakeword():
+    """Modelo de wake word (descarga el modelo la primera vez)."""
+    if not WAKE_WORD:
+        return None
+    try:
+        from openwakeword.model import Model
+        m = Model(wakeword_models=[WAKE_MODEL], inference_framework="onnx")
+        print(f"[wake] escuchando '{WAKE_MODEL}' (umbral {WAKE_THRESHOLD})")
+        return m
+    except Exception as e:
+        print(f"[wake] ✖ wake word no disponible ({e}) → modo siempre escuchando")
+        return None
+
+
+def play_chime():
+    """Bip suave de 'presencia' al detectarte. No bloquea la captura."""
+    try:
+        if not os.path.exists(CHIME_PATH):
+            return
+        with wave.open(CHIME_PATH, "rb") as wf:
+            rate = wf.getframerate()
+            data = np.frombuffer(wf.readframes(wf.getnframes()), dtype=np.int16)
+        sd.play(data, samplerate=rate)      # sin wait: seguimos grabando
+    except Exception:
+        pass
+
+
+def listen(threshold, wakeword=None):
+    """Grabación continua. Si hay wake word: primero espera 'hey jarvis',
+    luego captura tu frase hasta el silencio."""
     q = queue.Queue()
     collected = []
-    state = "waiting"             # waiting → speaking → done
+    state = "wake" if wakeword is not None else "waiting"
+    ww_buf = np.zeros(0, np.int16)          # buffer para chunks de wake word
     speech_blocks = 0
     silence_blocks = 0
     start_speaking = 0.0
@@ -106,7 +181,22 @@ def listen(threshold):
             block = q.get(timeout=1)
             rms = float(np.sqrt(np.mean(np.square(block.astype(np.float32)))))
 
-            if state == "waiting":
+            if state == "wake":
+                # openwakeword trabaja en chunks de 1280 samples (80ms)
+                ww_buf = np.concatenate([ww_buf, block])
+                while len(ww_buf) >= 1280 and state == "wake":
+                    chunk, ww_buf = ww_buf[:1280], ww_buf[1280:]
+                    scores = wakeword.predict(chunk)
+                    best = max(scores.values()) if scores else 0.0
+                    if best >= WAKE_THRESHOLD:
+                        wakeword.reset()
+                        play_chime()
+                        print(f"[wake] 👋 detectado ({best:.2f}), te escucho...")
+                        state = "waiting"
+                        t0 = time.time()
+                        speech_blocks = silence_blocks = 0
+
+            elif state == "waiting":
                 if rms > threshold:
                     speech_blocks += 1
                     if speech_blocks >= 3:          # ~90ms confirmado
@@ -229,14 +319,15 @@ def sentence_stream():
 
 
 # ───────────────────────── LLM ─────────────────────────
-def ask_ollama(messages):
+def ask_ollama(messages, model=None):
     """Streaming desde Ollama; devuelve generador de frases ya listas para TTS."""
+    model = model or LLM_MODEL
     gen = sentence_stream()
     next(gen)
     try:
         with requests.post(
             OLLAMA_URL,
-            json={"model": LLM_MODEL, "messages": messages,
+            json={"model": model, "messages": messages,
                   "stream": True, "think": False},
             timeout=(10, 300),
             stream=True,
@@ -270,7 +361,9 @@ def ask_ollama(messages):
 def main():
     print("cargando modelos...")
     whisper = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
-    voice = PiperVoice.load(VOICE_PATH)
+    voices = {lang: PiperVoice.load(path) for lang, path in VOICE_PATHS.items()}
+    current_lang = "es"
+    wakeword = load_wakeword()
     mem = Memory()
     persona = Persona()
     history[0] = {"role": "system", "content": persona.system_prompt()}
@@ -283,7 +376,7 @@ def main():
             f"sola vez, sin ser intensa."
         )
         print(f"[memoria] 🌤️ sé que has estado pasándola algo mal: {mood[:80]}...")
-    print(f"listo. cerebro={LLM_MODEL} | voz=davefx | "
+    print(f"listo. cerebro={LLM_MODEL} | voces=es+en | idioma=auto | "
           f"memoria={mem.count} recuerdos | Ctrl+C para salir\n")
 
     threshold = calibrate_noise()
@@ -295,29 +388,35 @@ def main():
     if fu:
         phrase = followup_phrase(fu, persona.profile.get("energy", 5))
         print(f"[proactivo] 💬 {phrase}")
-        data, rate = synthesize(voice, phrase)
+        data, rate = synthesize(voices["es"], phrase)
         play_with_barge_in(data, rate)
         mem.mark_followed_up(fu["id"])
 
     try:
         while True:
-            # 1. escuchar
-            audio = listen(threshold)
+            # 1. escuchar (espera "hey jarvis" si wake word está activo)
+            audio = listen(threshold, wakeword=wakeword)
             if audio is None:
                 print("[her] hace 10 min que no hablas, me quedo dormida. Ctrl+C para reiniciar.")
                 threshold = calibrate_noise()
                 continue
 
-            # 2. transcribir
+            # 2. transcribir (idioma: auto-detección por frase)
             t0 = time.time()
-            segments, _ = whisper.transcribe(
+            segments, info = whisper.transcribe(
                 audio.astype(np.float32) / 32768.0,
-                language="es", beam_size=2, vad_filter=True,
+                beam_size=2, vad_filter=True,
             )
             text = " ".join(s.text for s in segments).strip()
             if not text:
                 continue
-            print(f"tú: {text}   [{time.time() - t0:.1f}s transcripción]")
+            detected = getattr(info, "language", "es")
+            if (detected in SUPPORTED_LANGS
+                    and getattr(info, "language_probability", 0) >= 0.6
+                    and len(audio) / MIC_RATE >= 1.0):
+                current_lang = detected
+            print(f"tú [{current_lang}]: {text}   "
+                  f"[{time.time() - t0:.1f}s transcripción]")
 
             # 3. visión: si me pides mirar algo, saco una foto
             img = capture_frame() if wants_vision(text) else None
@@ -327,15 +426,19 @@ def main():
             # 4. memoria explícita: "recuerda que ..." → directo a la base
             if REMEMBER_RE.match(text):
                 fact = REMEMBER_RE.sub("", text).strip(" ,.:")
+                fact = re.sub(r"^(that|que|dato:?|fact:?|to)\s*", "",
+                              fact, flags=re.IGNORECASE).strip(" ,.:")
                 if len(fact) > 3:
                     mem.remember(fact, kind="explicit")
 
             # 5. despedida (antes de irme, guardo lo pendiente)
-            if re.search(r"\b(adiós|adios|hasta luego|chao)\b", text.lower()):
+            if GOODBYE_RE.search(text):
                 if pending:
                     mem.extract_facts("\n".join(pending))
-                reply = "Me encantó hablar contigo. Hasta la próxima."
-                data, rate = synthesize(voice, reply)
+                reply = ("Me encantó hablar contigo. Hasta la próxima."
+                         if current_lang == "es"
+                         else "Loved talking to you. See you next time.")
+                data, rate = synthesize(voices[current_lang], reply)
                 play_with_barge_in(data, rate)
                 break
 
@@ -375,14 +478,22 @@ def main():
                 })
             messages += history[-HISTORY_LIMIT:]       # recientes
 
-            # 7. hablar frase por frase, con interrupción
+            # 7. modelo: camino rápido para lo trivial, cerebro grande si hay
+            #    contexto (memorias, seguimiento o conversación ya iniciada)
+            use_fast = (not recalled and not follow_hint
+                        and len(history) <= 7 and len(text.split()) <= 7)
+            model = FAST_MODEL if use_fast else LLM_MODEL
+            if use_fast:
+                print(f"[ruta rápida] {FAST_MODEL}")
+
+            # 8. hablar frase por frase, con interrupción
             reply_parts = []
-            for sentence in ask_ollama(messages):
+            for sentence in ask_ollama(messages, model=model):
                 if interrupted.is_set():
                     break
                 print(f"her: {sentence}")
                 reply_parts.append(sentence)
-                data, rate = synthesize(voice, sentence)
+                data, rate = synthesize(voices[current_lang], sentence)
                 play_with_barge_in(data, rate)
 
             reply_text = " ".join(reply_parts) or "(interrumpida)"
