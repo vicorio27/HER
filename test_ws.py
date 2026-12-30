@@ -32,6 +32,7 @@ async def main():
         played_task = None
         loop = asyncio.get_event_loop()
         deadline = loop.time() + 90
+        our_turn = False          # ignorar la apertura de conexión si la hay
 
         while loop.time() < deadline:
             try:
@@ -39,6 +40,13 @@ async def main():
             except asyncio.TimeoutError:
                 break
             m = json.loads(raw)
+
+            if m["type"] == "state" and not our_turn:
+                # antes de nuestro 'thinking' puede venir la apertura de ella
+                if m["state"] == "thinking":
+                    our_turn = True
+                else:
+                    continue
 
             if m["type"] == "state":
                 states.append(m["state"])

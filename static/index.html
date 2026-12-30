@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>H.E.R.</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><circle cx='50' cy='50' r='38' fill='%23e8503a'/></svg>">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="theme-color" content="#0d0d0f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="H.E.R.">
 <style>
   :root{
     --bg:#0d0d0f; --panel:#141416; --line:#232326;
@@ -254,7 +261,51 @@ function stopPlayback(){
   }
 }
 // política de autoplay: el primer gesto desbloquea el audio pendiente
-document.addEventListener("click", () => { ensureCtx(); pump(); }, {once:true});
+// (y ahí también suscribimos push — los navegadores lo exigen en gesto)
+document.addEventListener("click", () => { ensureCtx(); pump(); setupPush(); },
+                          {once:true});
+
+/* ─────────── PWA: service worker + push (HTTPS o localhost) ─────────── */
+async function setupSW(){
+  if (!("serviceWorker" in navigator)) return;
+  try { await navigator.serviceWorker.register("/sw.js"); }
+  catch(e){ console.log("sw:", e); }
+}
+async function setupPush(){
+  const secure = location.protocol === "https:"
+      || ["localhost", "127.0.0.1"].includes(location.hostname);
+  if (!secure || !("PushManager" in window)) return;
+  try{
+    if ("Notification" in window && Notification.permission === "default")
+      await Notification.requestPermission();
+    if ("Notification" in window && Notification.permission !== "granted") return;
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub){
+      const r = await fetch("/api/push/key");
+      const {key} = await r.json();
+      if (!key) return;
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlB64(key),
+      });
+      await fetch("/api/push", {
+        method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(sub),
+      });
+    }
+    console.log("push suscrito ✓");
+  }catch(e){ console.log("push:", e); }
+}
+function urlB64(v){
+  const pad = "=".repeat((4 - v.length % 4) % 4);
+  const b = (v + pad).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = atob(b);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+setupSW();
 
 /* ─────────── Micrófono: PCM16 @16k → servidor ─────────── */
 async function toggleMic(){

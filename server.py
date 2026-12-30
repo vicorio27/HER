@@ -6,29 +6,33 @@ PCM16 por WebSocket → whisper local → Ollama → Piper → audio de vuelta a
 navegador, que lo reproduce y dibuja la onda. Las alertas proactivas llegan
 por el mismo canal con notificación + voz.
 
-Uso:  python server.py   →  http://localhost:8000
-      celular:           →  http://<IP-de-este-PC>:8000
+Uso:  python server.py   →  http://localhost:8080 (PC)
+      celular (PWA):     →  https://<IP-de-este-PC>:8443  (con certs/ de mkcert)
 """
 
 import asyncio
 import base64
 import json
+import os
+import random
 import socket
 import sys
 import threading
 
 import numpy as np
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+import requests
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
 from faster_whisper import WhisperModel
 from piper import PiperVoice
 
+import prosody
 from her import (BARGE_IN_RMS, CONV_LOG, EXTRACT_EVERY, FAST_MODEL,
                  GOODBYE_RE, GREET_RE, HISTORY_LIMIT, LLM_MODEL,
-                 MAX_UTTERANCE_S, MIC_RATE, MIN_UTTERANCE_S, REMEMBER_RE,
-                 SILENCE_END_S, SUPPORTED_LANGS, VOICE_PATHS, WHISPER_MODEL,
-                 ask_ollama, capture_frame, followup_phrase, is_night,
-                 synthesize, wants_vision)
+                 MAX_UTTERANCE_S, MIC_RATE, MIN_UTTERANCE_S, OLLAMA_URL,
+                 REMEMBER_RE, SILENCE_END_S, SUPPORTED_LANGS, VOICE_PATHS,
+                 WHISPER_MODEL, ask_ollama, capture_frame, followup_phrase,
+                 is_night, synthesize, wants_vision)
 from memory import Memory
 from persona import Persona
 
@@ -37,13 +41,89 @@ if hasattr(sys.stdout, "reconfigure"):
 
 IDLE_S = 600                    # sin hablar → estado quieto (igual que her.py)
 
+# ── PWA: HTTPS local (mkcert) + push (VAPID) ──
+CERT_FILE, KEY_FILE = "certs/cert.pem", "certs/key.pem"
+VAPID_PRIV = "vapid_private.pem"
+PUSH_SUB = "push_sub.json"
+HTTPS_PORT = 8443
+
+
+def vapid_public_b64():
+    """Clave pública P-256 en base64url (applicationServerKey del navegador)."""
+    from cryptography.hazmat.primitives import serialization
+    from py_vapid import Vapid01
+
+    if not os.path.exists(VAPID_PRIV):
+        v = Vapid01()
+        v.generate_keys()
+        v.save_key(VAPID_PRIV)
+        print("[push] 🔑 claves VAPID generadas")
+    v = Vapid01.from_file(VAPID_PRIV)
+    raw = v.public_key.public_bytes(
+        serialization.Encoding.X962,
+        serialization.PublicFormat.UncompressedPoint)
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def save_push_sub(sub):
+    subs = {}
+    if os.path.exists(PUSH_SUB):
+        try:
+            with open(PUSH_SUB, encoding="utf-8") as f:
+                subs = {s.get("endpoint"): s for s in json.load(f)}
+        except Exception:
+            subs = {}
+    subs[sub.get("endpoint")] = sub
+    with open(PUSH_SUB, "w", encoding="utf-8") as f:
+        json.dump(list(subs.values()), f, ensure_ascii=False)
+
+
+def send_push(title, body):
+    """Push real aunque la app esté cerrada. Silencioso si algo falla."""
+    if not os.path.exists(PUSH_SUB):
+        return
+    try:
+        from pywebpush import webpush
+        with open(PUSH_SUB, encoding="utf-8") as f:
+            subs = json.load(f)
+        for sub in subs:
+            try:
+                webpush(subscription_info=sub,
+                        data=json.dumps({"title": title, "body": body},
+                                        ensure_ascii=False),
+                        vapid_private_key=VAPID_PRIV,
+                        vapid_claims={"sub": "mailto:her@localhost"},
+                        ttl=120)
+                print(f"[push] 🔔 enviado: {body[:50]}")
+            except Exception as e:
+                print(f"[push] ✖ {e}")
+    except Exception as e:
+        print(f"[push] ✖ {e}")
+
+
+def _emotion_cfg():
+    """Emoción del TTS según la prosodia de tu última frase:
+    triste → más lento y bajito; enojado → más rápido y fuerte."""
+    st = (BRAIN.last_prosody or {}).get("state") if BRAIN else None
+    try:
+        from piper_tts.config import SynthesisConfig
+        if st == "triste":
+            return SynthesisConfig(length_scale=1.12, volume=0.85)
+        if st == "enojado":
+            return SynthesisConfig(length_scale=0.93, volume=1.08)
+        if st == "animado":
+            return SynthesisConfig(length_scale=0.97, volume=1.0)
+    except Exception:
+        pass
+    return None
+
 
 def _synth_wav(lang, text):
     """Piper → WAV completo (el navegador necesita contenedor, no PCM crudo)."""
     import io
     import wave
 
-    data, rate = synthesize(BRAIN.voices[lang], text)
+    data, rate = synthesize(BRAIN.voices[lang], text, _emotion_cfg())
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
@@ -68,6 +148,7 @@ class Brain:
         self.lang = "es"
         self.exchanges = 0
         self.pending = []
+        self.last_prosody = None        # emoción detectada en tu voz
         self.history = [{"role": "system",
                          "content": self.persona.system_prompt()}]
         mood = self.mem.recent_mood()
@@ -97,7 +178,8 @@ class Brain:
         return text
 
     # ── prepara el turno: memoria, visión, modelo (bloqueante, va en thread) ──
-    def prepare(self, text, img=None):
+    def prepare(self, text, img=None, pros=None):
+        self.last_prosody = pros
         if REMEMBER_RE.match(text):
             fact = REMEMBER_RE.sub("", text).strip(" ,.:")
             if len(fact) > 3:
@@ -123,6 +205,15 @@ class Brain:
             m.pop("images", None)
 
         messages = [self.history[0]]
+        if pros and pros.get("state") not in (None, "neutral"):
+            messages.append({
+                "role": "system",
+                "content": "PROSODIA (cómo le suena la VOZ, no las palabras): "
+                           f"suena {pros['state']} (energía {pros['energy']}, "
+                           f"ritmo {pros['rate']}, tono {pros['pitch']}). "
+                           "Ajústate: si suena mal, acómódalo con calma — una "
+                           "vez, sin ser intensa.",
+            })
         if follow_hint:
             messages.append({"role": "system", "content": follow_hint})
         if recalled:
@@ -205,9 +296,9 @@ BRAIN: Brain | None = None
 
 
 # ───────────────────────── TURNO (una frase tuya → ella responde) ─────────────────────────
-async def run_turn(text, img=None):
+async def run_turn(text, img=None, pros=None):
     try:
-        await _run_turn(text, img)
+        await _run_turn(text, img, pros)
     except asyncio.CancelledError:
         print("[turno] cancelado", flush=True)
         raise
@@ -218,14 +309,14 @@ async def run_turn(text, img=None):
         await HUB.state("idle")
 
 
-async def _run_turn(text, img=None):
+async def _run_turn(text, img=None, pros=None):
     async with HUB.lock:
         HUB.cancel = False
         HUB.played.clear()
 
         await HUB.state("thinking")
         print(f"[turno] prepare: {text[:50]!r}", flush=True)
-        prep = await asyncio.to_thread(BRAIN.prepare, text, img)
+        prep = await asyncio.to_thread(BRAIN.prepare, text, img, pros)
         print(f"[turno] prepare ok modelo={prep['model']}", flush=True)
 
         reply_parts = []
@@ -278,24 +369,89 @@ async def _run_turn(text, img=None):
             await asyncio.to_thread(BRAIN.commit, text, reply_text)
 
 
-async def wait_played(timeout=60):
-    try:
-        await asyncio.wait_for(HUB.played.wait(), timeout)
-    except asyncio.TimeoutError:
-        HUB.speaking = False
+async def wait_played(timeout=60, ws=None, stash=None):
+    """Espera a que el navegador mande 'played'. Sin ws: un evento (el loop
+    principal lo setea). Con ws (fase de conexión: el loop aún no corre):
+    leemos nosotros — 'played' cierra, el resto va a la cola stash para
+    procesarlo en orden después. Sin esto todo colgaba 60 s."""
+    loop = asyncio.get_event_loop()
+    end = loop.time() + timeout
+    while True:
+        left = end - loop.time()
+        if left <= 0:
+            HUB.speaking = False
+            return
+        if ws is None:
+            try:
+                await asyncio.wait_for(HUB.played.wait(), left)
+                return
+            except asyncio.TimeoutError:
+                HUB.speaking = False
+                return
+        try:
+            msg = await asyncio.wait_for(ws.receive(), left)
+        except asyncio.TimeoutError:
+            HUB.speaking = False
+            return
+        if msg.get("bytes") is None and msg.get("text"):
+            try:
+                if json.loads(msg["text"]).get("type") == "played":
+                    HUB.speaking = False
+                    return
+            except Exception:
+                pass
+        if stash is not None:
+            stash.append(msg)
 
 
-async def start_turn(text, img=None):
+async def start_turn(text, img=None, pros=None):
     if HUB.turn_task and not HUB.turn_task.done():
         HUB.cancel = True           # la corta (cooperativo: commit parcial)
+        HUB.played.set()            # despierta si está esperando reproducción
+        await HUB.broadcast({"type": "interrupt"})
         try:
             await asyncio.wait_for(asyncio.shield(HUB.turn_task), 5)
         except (asyncio.TimeoutError, asyncio.CancelledError):
             HUB.turn_task.cancel()
-    HUB.turn_task = asyncio.create_task(run_turn(text, img))
+    HUB.turn_task = asyncio.create_task(run_turn(text, img, pros))
 
 
 # ───────────────────────── PROACTIVIDAD (ella inicia) ─────────────────────────
+async def maybe_spontaneous():
+    """Apertura espontánea: a veces ELLA inicia con algo que recuerda,
+    no solo responde. ~45% de las veces, y solo si hay algo reciente."""
+    if random.random() > 0.45:
+        return None
+    facts = await asyncio.to_thread(BRAIN.mem.recent_memories, 7, 3)
+    if not facts:
+        return None
+    fact = random.choice(facts)
+
+    def _ask():
+        try:
+            r = requests.post(OLLAMA_URL, json={
+                "model": FAST_MODEL, "stream": False, "think": False,
+                "messages": [
+                    {"role": "system", "content":
+                     "Eres H.E.R., cálida y natural. Abre la conversación en "
+                     "UNA frase (máximo dos) mencionando con naturalidad esto "
+                     "que sabes de él, como si lo acabaras de pensar. Sin "
+                     "decir que lo lees de un registro y sin citarlo "
+                     "textualmente."},
+                    {"role": "user", "content": f"él me contó: {fact}"},
+                ],
+                "options": {"num_predict": 70}}, timeout=90)
+            return r.json()["message"]["content"].strip()
+        except Exception:
+            return None
+
+    opener = await asyncio.to_thread(_ask)
+    if opener and len(opener) > 10:
+        print(f"[espontánea] 💭 {opener[:70]}", flush=True)
+        return opener
+    return None
+
+
 async def proactive_check():
     """Cada 5 min: si hay algo pendiente, habla primero con notificación."""
     while True:
@@ -310,6 +466,7 @@ async def proactive_check():
                 await asyncio.to_thread(BRAIN.mem.mark_followed_up, fu["id"])
                 await HUB.state("speaking")
                 await HUB.say(phrase, BRAIN.lang, kind="notify")
+                await asyncio.to_thread(send_push, "H.E.R.", phrase)
                 await wait_played()
                 await HUB.state("idle")
         except Exception as e:
@@ -326,15 +483,27 @@ async def ws_endpoint(ws: WebSocket):
         "lang": BRAIN.lang,
     }, ensure_ascii=False))
 
-    # proactividad al conectar: si hay algo pendiente, ella habla primero
+    # proactividad al conectar: si hay algo pendiente, ella habla primero;
+    # si no, a veces inicia espontánea con algo que recuerda
     fu = await asyncio.to_thread(BRAIN.mem.pick_followup)
+    opener = None
     if fu:
         phrase = followup_phrase(fu, BRAIN.persona.profile.get("energy", 5))
         await asyncio.to_thread(BRAIN.mem.mark_followed_up, fu["id"])
+        opener = phrase
+    else:
+        opener = await maybe_spontaneous()
+    if opener:
         await HUB.state("speaking")
-        await HUB.say(phrase, BRAIN.lang, kind="notify")
-        await wait_played()
+        await HUB.say(opener, BRAIN.lang, kind="notify")
+        await asyncio.to_thread(send_push, "H.E.R.", opener)
+        stash = []                     # lo que mande el cliente mientras habla
+        await wait_played(timeout=60, ws=ws, stash=stash)
         await HUB.state("idle")
+    else:
+        stash = []
+    # la fase de conexión terminó: el cliente ya puede hablar
+    await ws.send_text(json.dumps({"type": "ready"}))
 
     # VAD por energía (mismo criterio que her.py, en bloques de 64 ms)
     buf, state = [], "calib"
@@ -345,7 +514,8 @@ async def ws_endpoint(ws: WebSocket):
 
     try:
         while True:
-            msg = await ws.receive()
+            # primero lo guardado en la fase de conexión (orden garantizado)
+            msg = stash.pop(0) if stash else await ws.receive()
             if msg.get("bytes") is None:
                 if msg.get("text") is None:
                     break
@@ -432,12 +602,26 @@ async def ws_endpoint(ws: WebSocket):
                 img = None
                 if wants_vision(text):
                     img = await asyncio.to_thread(capture_frame)
-                await start_turn(text, img)
+                # prosodia: ¿cómo te suena la voz? (no las palabras)
+                pros = await asyncio.to_thread(
+                    prosody.analyze, audio, words=len(text.split()))
+                if pros["state"] != "neutral":
+                    print(f"[prosodia] {pros['state']} · energía "
+                          f"{pros['energy']} · ritmo {pros['rate']} · "
+                          f"tono {pros['pitch']}")
+                await start_turn(text, img, pros)
 
     except WebSocketDisconnect:
         pass
     finally:
         HUB.clients.discard(ws)
+        if not HUB.clients:
+            # nadie escuchando: corta lo que esté hablando o por hablar
+            HUB.cancel = True
+            HUB.played.set()
+            if HUB.turn_task and not HUB.turn_task.done():
+                HUB.turn_task.cancel()
+                print("[turno] cortado — sin clientes", flush=True)
 
 
 # ───────────────────────── APP ─────────────────────────
@@ -460,6 +644,41 @@ async def status():
     })
 
 
+# ── PWA: manifest, service worker, iconos ──
+@app.get("/manifest.webmanifest")
+async def manifest():
+    return FileResponse("static/manifest.webmanifest",
+                        media_type="application/manifest+json")
+
+
+@app.get("/sw.js")
+async def service_worker():
+    return FileResponse("static/sw.js", media_type="application/javascript")
+
+
+@app.get("/icon-{size}.png")
+async def icon(size: int):
+    if size not in (192, 512):
+        return JSONResponse({"error": "tamaño"}, status_code=404)
+    return FileResponse(f"static/icon-{size}.png", media_type="image/png")
+
+
+# ── push: suscripción del navegador + clave VAPID ──
+@app.get("/api/push/key")
+async def push_key():
+    return {"key": await asyncio.to_thread(vapid_public_b64)}
+
+
+@app.post("/api/push")
+async def push_sub(request: Request):
+    sub = await request.json()
+    if not sub.get("endpoint"):
+        return JSONResponse({"error": "sin endpoint"}, status_code=400)
+    await asyncio.to_thread(save_push_sub, sub)
+    print("[push] 🔔 suscripción guardada del navegador", flush=True)
+    return {"ok": True}
+
+
 @app.websocket("/ws")
 async def ws_route(ws: WebSocket):
     await ws_endpoint(ws)
@@ -479,20 +698,27 @@ def lan_ip():
 def main():
     global BRAIN
     BRAIN = Brain()
-    import os
     import uvicorn
 
     port = int(os.environ.get("PORT", "8080"))
-    config = uvicorn.Config(app, host="0.0.0.0", port=port,
-                            log_level="warning")
-    server = uvicorn.Server(config)
+    server = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=port,
+                                           log_level="warning"))
 
     async def _run():
         asyncio.create_task(proactive_check())
-        await server.serve()
+        tasks = [asyncio.create_task(server.serve())]
+        # HTTPS con certs de mkcert → el celular instala la PWA y recibe push
+        if os.path.exists(CERT_FILE) and os.path.exists(KEY_FILE):
+            tls = uvicorn.Server(uvicorn.Config(
+                app, host="0.0.0.0", port=HTTPS_PORT, log_level="warning",
+                ssl_certfile=CERT_FILE, ssl_keyfile=KEY_FILE))
+            tasks.append(asyncio.create_task(tls.serve()))
+        await asyncio.gather(*tasks)
 
-    print(f"\n  H.E.R. web →  http://localhost:{port}")
-    print(f"  celular    →  http://{lan_ip()}:{port}   (misma red Wi-Fi)\n")
+    ip = lan_ip()
+    print(f"\n  PC        →  http://localhost:{port}")
+    print(f"  celular   →  https://{ip}:{HTTPS_PORT}   (PWA: instalar + push)")
+    print(f"  http LAN  →  http://{ip}:{port}   (sin instalar)\n")
     asyncio.run(_run())
 
 

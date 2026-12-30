@@ -418,6 +418,16 @@ class Memory:
                          (concern_id,))
         self.con.commit()
 
+    @_synced
+    def recent_memories(self, days=7, limit=3):
+        """Hechos aprendidos recientes — para aperturas espontáneas."""
+        rows = self.con.execute(
+            "SELECT text FROM memories "
+            "WHERE created >= datetime('now', ?) "
+            "ORDER BY id DESC LIMIT ?",
+            (f"-{days} days", limit)).fetchall()
+        return [r[0] for r in rows]
+
     @property
     @_synced
     def count(self):

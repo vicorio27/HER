@@ -2,6 +2,11 @@
 memory.db
 profile.json
 conversations.jsonl
+push_sub.json
+
+# seguridad (claves locales)
+certs/
+vapid_private.pem
 
 # binarios y artefactos
 voices/

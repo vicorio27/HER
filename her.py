@@ -305,11 +305,12 @@ def wants_vision(text):
 
 
 # ───────────────────────── TTS ─────────────────────────
-def synthesize(voice, text):
-    """Texto → array numpy de audio (22050 Hz)."""
+def synthesize(voice, text, syn_config=None):
+    """Texto → array numpy de audio (22050 Hz). syn_config = emoción
+    (length_scale/volume de Piper: triste más lento, enojado más rápido)."""
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
-        voice.synthesize_wav(text, wf)
+        voice.synthesize_wav(text, wf, syn_config=syn_config)
     buf.seek(0)
     with wave.open(buf, "rb") as wf:
         rate = wf.getframerate()

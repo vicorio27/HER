@@ -4,7 +4,9 @@ Asistente de voz local con personalidad adaptativa — inspirada en la película
 
 ## Qué hace
 
-- **App web (PC y celular)**: `python server.py` → onda, chat, micrófono y notificaciones en el navegador; desde el celular apuntas a la IP de la PC y funcionas con su mic y altavoz
+- **App web instalable (PWA)**: `python server.py` → en el PC `http://localhost:8080`; en el celular `https://<IP>:8443` con icono propio, pantalla completa y **notificaciones push aunque la app esté cerrada**
+- **Lee tu emoción en la voz (prosodia)**: tono, energía y ritmo → `triste / enojado / animado / neutral`; ajusta su respuesta **y su TTS** (habla más lento y bajito si suenas triste)
+- **Aperturas espontáneas**: a veces ella inicia con algo que recuerda de ti, no solo responde
 - **Wake word**: di *"Hey Jarvis"* y ella activa con un chime suave de presencia (`WAKE_WORD = False` en `her.py` para el modo anterior)
 - **Onda de presencia**: widget flotante sin bordes que respira en reposo, late al escucharte y vibra al hablar (estilo película, `WAVE_WIDGET`)
 - **Modo noche**: de22:00 a7:00 baja el volumen y suaviza el tono (`NIGHT_START/NIGHT_END/NIGHT_VOLUME`)
@@ -41,17 +43,27 @@ python gen_chime.py
 python her.py
 ```
 
-### App web (PC + celular)
+### App web (PC + celular, instalable)
 
 ```powershell
 python server.py
 ```
 
 - PC: abre `http://localhost:8080`
-- Celular: abre `http://<IP-de-la-PC>:8080` (misma Wi-Fi; la IP se imprime al arrancar)
+- Celular: abre `https://<IP-de-la-PC>:8443` (misma Wi-Fi; la IP se imprime al arrancar)
 - Toca 🎙️ y háblale → onda reacciona, te responde hablando; interrumpela hablando encima
-- Las alertas proactivas llegan como notificación del navegador **y ella las lee en voz alta**
+- Las alertas proactivas llegan como notificación (push, aunque la app esté cerrada) **y ella las lee en voz alta**
 - También puedes escribirle en el recuadro inferior
+
+**Instalar en el celular** (una vez):
+
+1. Los certs HTTPS son de mkcert — si no existen: `mkcert -install` y
+   `mkcert -cert-file certs/cert.pem -key-file certs/key.pem localhost <IP>`
+2. En el celular, acepta el certificado (Android: seguridad → instalar
+   certificado; iOS: abrir `cert.pem` → instalar perfil)
+3. Abre la URL → menú → **Instalar app** (Android) / **Compartir → Añadir a
+   pantalla de inicio** (iOS)
+4. Concede permiso de notificaciones cuando lo pidas (primer toque)
 
 En ambos modos:
 
@@ -77,19 +89,25 @@ python test_wave.py       # widget de onda (5 estados)
 python test_ws.py         # servidor web: turno de texto → audio
 python test_mic.py        # servidor web: VAD → whisper → respuesta
 python test_brain.py      # cerebro del servidor aislado
+python test_prosody.py    # emoción en la voz (tono/energía/ritmo)
 ```
 
 ## Arquitectura
 
 ```
 her.py        pipeline: wake word → VAD → whisper → Ollama → Piper (barge-in)
-server.py     FastAPI + WebSocket: voz/notificaciones por el navegador (SPA)
+server.py     FastAPI + WebSocket: voz/notificaciones/PWA (HTTPS + push)
+prosody.py    emoción en la voz: tono, energía, ritmo → estado
 static/index.html  app web: onda en canvas, chat, micrófono, notificaciones
+static/sw.js  service worker: shell offline + notificaciones push
+static/manifest.webmanifest + icon-*.png  PWA instalable
 wave_widget.py onda flotante de presencia (tkinter, sin hilos extra)
 memory.py     SQLite + bge-m3: facts, utterances, concerns, moments (RAG)
 persona.py    personalidad base + espejo + perfil del usuario
 gen_chime.py  genera voices/chime.wav (presencia)
+gen_icons.py  genera los iconos PWA
 voices/       voces Piper + chime (descargables/generables)
+certs/        certs locales mkcert (HTTPS, no se commitean)
 memory.db     hechos, transcripciones, momentos, seguimientos
 profile.json  cómo habla el usuario (se auto-actualiza)
 conversations.jsonl  dataset para fine-tuning

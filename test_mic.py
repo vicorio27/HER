@@ -49,17 +49,34 @@ async def main():
         assert hello["type"] == "hello"
         print(f"1) hello ✓ recuerdos={hello['memories']}")
 
-        # descartar notify proactivo si lo hay
-        async def drain(ev, secs=3):
-            try:
-                return json.loads(await asyncio.wait_for(ws.recv(), secs))
-            except asyncio.TimeoutError:
-                return None
+        # ella puede iniciar (seguimiento o apertura espontánea): el servidor
+        # manda 'ready' cuando la fase de conexión terminó
+        async def wait_ready(max_wait=60.0):
+            task = None
+            loop = asyncio.get_event_loop()
+            deadline = loop.time() + max_wait
+            while loop.time() < deadline:
+                try:
+                    m = json.loads(await asyncio.wait_for(
+                        ws.recv(), deadline - loop.time()))
+                except asyncio.TimeoutError:
+                    return False
+                if m["type"] == "ready":
+                    if task:
+                        task.cancel()
+                    return True
+                if m["type"] in ("say", "notify"):
+                    if task:
+                        task.cancel()
+                    async def _played():
+                        await asyncio.sleep(1.5)
+                        await ws.send(json.dumps({"type": "played"}))
+                    task = asyncio.create_task(_played())
+                    print(f"   [conexión] {m['type']} → {m['text'][:50]}")
+            return False
 
-        first = await drain(None, 2)
-        if first and first["type"] == "notify":
-            await ws.send(json.dumps({"type": "played"}))
-            print("2) notify proactivo manejado ✓")
+        ok = await wait_ready()
+        print(f"2) ready={'✓' if ok else '✖ timeout'}")
 
         # ── mandar la "voz" ──
         blocks = pcm16("hola, ¿cómo estás?", pad_silence_blocks=12)
