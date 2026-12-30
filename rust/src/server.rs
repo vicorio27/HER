@@ -433,10 +433,11 @@ async fn handle_ws(socket: WebSocket, hub: AppState) {
         eprintln!("[opener] {}", &text.chars().take(80).collect::<String>());
         hub.send_state("speaking").await;
         let lang = brain.lang();
+        let female = brain.is_female_voice();
         let bpros = brain.last_prosody.lock().unwrap().clone();
         let emotion = tts::emotion_from_prosody(bpros.as_ref());
         let text_tts = text.clone();
-        if let Ok((wav, rate)) = tokio::task::spawn_blocking(move || tts::synthesize_wav(lang, &text_tts, emotion)).await.unwrap_or(Err(anyhow::anyhow!("tts"))) {
+        if let Ok((wav, rate)) = tokio::task::spawn_blocking(move || tts::synthesize_wav(lang, &text_tts, emotion, female)).await.unwrap_or(Err(anyhow::anyhow!("tts"))) {
             let payload = json!({
                 "type": "notify",
                 "text": text,
@@ -757,8 +758,9 @@ async fn handle_turn(
         let reply = brain.goodbye_line().to_string();
         let lp = brain.last_prosody.lock().unwrap().clone();
         let emotion = tts::emotion_from_prosody(lp.as_ref());
+        let female = brain.is_female_voice();
         let reply_tts = reply.clone();
-        if let Ok(Ok((wav, rate))) = tokio::task::spawn_blocking(move || tts::synthesize_wav(lang, &reply_tts, emotion)).await {
+        if let Ok(Ok((wav, rate))) = tokio::task::spawn_blocking(move || tts::synthesize_wav(lang, &reply_tts, emotion, female)).await {
             let payload = json!({"type":"say","text":reply,"lang":lang.code(),"audio":B64.encode(&wav),"rate":rate});
             hub.played_flag.store(false, Ordering::SeqCst);
             hub.speaking.store(true, Ordering::SeqCst);
@@ -800,10 +802,11 @@ async fn handle_turn(
             first = false;
         }
         let lang = brain.lang();
+        let female = brain.is_female_voice();
         let lp = brain.last_prosody.lock().unwrap().clone();
         let emotion = tts::emotion_from_prosody(lp.as_ref());
         let sent = sentence.clone();
-        match tokio::task::spawn_blocking(move || tts::synthesize_wav(lang, &sent, emotion)).await {
+        match tokio::task::spawn_blocking(move || tts::synthesize_wav(lang, &sent, emotion, female)).await {
             Ok(Ok((wav, rate))) => {
                 let payload = json!({"type":"say","text":sentence,"lang":lang.code(),"audio":B64.encode(&wav),"rate":rate});
                 hub.played_flag.store(false, Ordering::SeqCst);
@@ -854,8 +857,9 @@ async fn proactive_loop(hub: AppState) {
             let phrase_push = phrase.clone();
             tokio::task::spawn_blocking(move || send_push_notification("H.E.R.", &phrase_push));
             let emotion = None;
+            let female = hub.brain.is_female_voice();
             let phrase_tts = phrase.clone();
-            if let Ok(Ok((wav, rate))) = tokio::task::spawn_blocking(move || tts::synthesize_wav(lang, &phrase_tts, emotion)).await {
+            if let Ok(Ok((wav, rate))) = tokio::task::spawn_blocking(move || tts::synthesize_wav(lang, &phrase_tts, emotion, female)).await {
                 hub.speaking.store(true, Ordering::SeqCst);
                 hub.broadcast_json(json!({"type":"state","state":"speaking"})).await;
                 hub.broadcast_json(json!({

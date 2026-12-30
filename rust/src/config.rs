@@ -58,10 +58,12 @@ impl Lang {
     }
 }
 
-pub fn voice_path(lang: Lang) -> &'static str {
-    match lang {
-        Lang::Es => "voices/es_ES-davefx-medium.onnx",
-        Lang::En => "voices/en_US-lessac-medium.onnx",
+pub fn voice_path(lang: Lang, female: bool) -> &'static str {
+    match (lang, female) {
+        (Lang::Es, true) => "voices/es_ES-mls_10246-low.onnx",
+        (Lang::Es, false) => "voices/es_ES-davefx-medium.onnx",
+        (Lang::En, true) => "voices/en_US-lessac-medium.onnx",
+        (Lang::En, false) => "voices/en_US-lessac-medium.onnx", // fallback (solo tenemos esta EN por ahora)
     }
 }
 

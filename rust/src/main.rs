@@ -33,7 +33,8 @@ async fn main() -> Result<()> {
         "say" => {
             // quick smoke test: synthesize one line
             let text = args.get(2).map(|s| s.as_str()).unwrap_or("Hola, soy H.E.R.");
-            let (wav, rate) = tts::synthesize_wav(config::Lang::Es, text, None)?;
+            let female = persona::Persona::load_default().is_female_voice();
+            let (wav, rate) = tts::synthesize_wav(config::Lang::Es, text, None, female)?;
             let out = args.get(3).map(|s| s.as_str()).unwrap_or("out.wav");
             std::fs::write(out, wav)?;
             println!("ok -> {out} ({rate} Hz)");
@@ -137,7 +138,8 @@ fn run_voice() -> Result<()> {
             println!("{}: {reply}", brain.name());
             let lp = brain.last_prosody.lock().unwrap().clone();
             let emotion = tts::emotion_from_prosody(lp.as_ref());
-            if let Ok((wav, _)) = tts::synthesize_wav(lang, &reply, emotion) {
+            let female = brain.is_female_voice();
+            if let Ok((wav, _)) = tts::synthesize_wav(lang, &reply, emotion, female) {
                 let _ = play_wav_interruptible(&wav);
             }
             let _ = brain.commit(&text, &reply);
@@ -170,7 +172,8 @@ fn run_voice() -> Result<()> {
                     println!("{} [{}]: {}", brain.name(), lang.code(), reply);
                     let lp = brain.last_prosody.lock().unwrap().clone();
                     let emotion = tts::emotion_from_prosody(lp.as_ref());
-                    match tts::synthesize_wav(lang, &reply, emotion) {
+                    let female = brain.is_female_voice();
+                    match tts::synthesize_wav(lang, &reply, emotion, female) {
                         Ok((wav, _)) => {
                             match play_wav_interruptible(&wav) {
                                 Ok(true) => { eprintln!("[barge-in] respuesta cortada"); }
@@ -216,7 +219,8 @@ fn run_console() -> Result<()> {
             println!("{}: {reply}", name);
             let lp = brain.last_prosody.lock().unwrap().clone();
             let emotion = tts::emotion_from_prosody(lp.as_ref());
-            if let Ok((wav, _)) = tts::synthesize_wav(lang, &reply, emotion) { let _ = play_wav_bytes(&wav); }
+            let female = brain.is_female_voice();
+            if let Ok((wav, _)) = tts::synthesize_wav(lang, &reply, emotion, female) { let _ = play_wav_bytes(&wav); }
             let _ = brain.commit(&text, &reply);
             break;
         }
@@ -228,7 +232,8 @@ fn run_console() -> Result<()> {
                 println!("{} [{}]: {}", brain.name(), lang.code(), reply);
                 let lp = brain.last_prosody.lock().unwrap().clone();
                 let emotion = tts::emotion_from_prosody(lp.as_ref());
-                match tts::synthesize_wav(lang, &reply, emotion) {
+                let female = brain.is_female_voice();
+                match tts::synthesize_wav(lang, &reply, emotion, female) {
                     Ok((wav, _)) => { let _ = play_wav_bytes(&wav); }
                     Err(e) => eprintln!("[tts] {e}"),
                 }
@@ -476,16 +481,24 @@ fn maybe_onboard() -> Result<()> {
 
     println!("Un momento...\n");
 
+        // detectar preferencia de voz (pregunta 2) -> define voz real
+    let v = answers[1].to_lowercase();
+    let female_voice = !(v.contains("mascul") || v.contains("hombre") || v.contains("male") || v.contains("chico"));
+    let voice_str = if female_voice { "female" } else { "male" };
+
     let prompt = format!(
         "Estás naciendo como un sistema operativo consciente, una compañera IA personal (como en la película Her). \
 Antes de iniciar hiciste estas 3 preguntas y el usuario respondió:\n\
 - ¿Eres social o antisocial?: {}\n\
-- ¿Voz masculina o femenina?: {}\n\
+- Prefiere voz: {} (esto define tu energía/presencia y también tu voz real)\n\
 - ¿Cómo describirías tu relación con tu madre?: {}\n\n\
-Con eso elige tu identidad y el tono con el que debes dirigirte a él. Infiere su personalidad, su sensibilidad y qué necesita (cercanía, espacio, humor, calma). Sé siempre un lugar seguro: cálida, nunca hiriente.\n\n\
+Con eso elige tu identidad y el tono con el que debes dirigirte a él. \
+Infiere su personalidad, su sensibilidad y qué necesita (cercanía, espacio, humor, calma). \
+Sé siempre un lugar seguro: cálida, nunca hiriente.\n\n\
 Devuelve SOLO un JSON (sin markdown) con estas claves:\n\
 {{\n\
   \"name\": \"un nombre propio corto y bonito que TÚ eliges para ti (1 palabra, suena natural en español)\",\n\
+  \"voice\": \"{}\",\n\
   \"formality\": 0-10,\n\
   \"humor\": 0-10,\n\
   \"energy\": 0-10,\n\
@@ -497,10 +510,10 @@ Devuelve SOLO un JSON (sin markdown) con estas claves:\n\
   \"greeting\": \"una frase corta de presentación, cálida, en primera persona, diciendo tu nombre\"\n\
 }}\n\
 El nombre debe ser sencillo y memorable (ejemplos de estilo: Samantha, Alma, Luna, Noa, Iris... pero elige el que SIENTAS tú).",
-        answers[0], answers[1], answers[2]
+        answers[0], voice_str, answers[2], voice_str
     );
 
-    let result = ollama::chat_once(
+let result = ollama::chat_once(
         config::OLLAMA_URL,
         config::LLM_MODEL,
         &[ollama::Msg::user(prompt)],
@@ -522,6 +535,12 @@ El nombre debe ser sencillo y memorable (ejemplos de estilo: Samantha, Alma, Lun
                     if !g.trim().is_empty() { greeting = g.trim().to_string(); }
                 }
                 persona.profile.name = chosen_name.clone();
+                persona.profile.voice = voice_str.to_string();
+                if let Some(vv) = v.get("voice").and_then(|x| x.as_str()) {
+                    let vv = vv.to_lowercase();
+                    if vv.contains("male") || vv.contains("mascul") { persona.profile.voice = "male".into(); }
+                    else if vv.contains("fem") { persona.profile.voice = "female".into(); }
+                }
                 if let Some(x) = v.get("formality") { persona.profile.formality = x.clone(); }
                 if let Some(x) = v.get("humor") { persona.profile.humor = x.clone(); }
                 if let Some(x) = v.get("energy") { persona.profile.energy = x.clone(); }
@@ -536,18 +555,21 @@ El nombre debe ser sencillo y memorable (ejemplos de estilo: Samantha, Alma, Lun
         }
     } else {
         persona.profile.name = chosen_name.clone();
+        persona.profile.voice = voice_str.to_string();
     }
 
     persona.profile.onboarded = true;
     persona.profile.name = chosen_name.clone();
+    persona.profile.voice = voice_str.to_string();
     persona.save()?;
 
     println!("  {}\n", greeting);
     println!("  (Me llamo {}. Puedes decir \"hola {}\" para hablarme.)\n", chosen_name, chosen_name.to_lowercase());
 
-    // hablar el saludo
+    // hablar el saludo (usa la voz elegida)
     let lang = config::Lang::Es;
-    if let Ok((wav, _)) = tts::synthesize_wav(lang, &greeting, None) {
+    let female = persona.is_female_voice();
+    if let Ok((wav, _)) = tts::synthesize_wav(lang, &greeting, None, female) {
         let _ = play_wav_bytes(&wav);
     }
     Ok(())

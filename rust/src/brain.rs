@@ -72,6 +72,9 @@ impl Brain {
     pub fn name(&self) -> String {
         self.persona.lock().unwrap().name().to_string()
     }
+    pub fn is_female_voice(&self) -> bool {
+        self.persona.lock().unwrap().is_female_voice()
+    }
 
     pub fn mem_count(&self) -> i64 {
         self.mem.count().unwrap_or(0)

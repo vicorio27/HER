@@ -14,11 +14,11 @@ Asistente de voz inspirado en la película *Her*: voz natural, memoria que recue
 
 ## Qué hace
 
-- **Onboarding tipo película**: la primera vez hace 3 preguntas (como OS1 en *Her*) y con eso define su tono/personalidad y **elige su propio nombre**. Luego te saluda por voz.
+- **Onboarding tipo película**: la primera vez hace 3 preguntas (como OS1 en *Her*): social/antisocial, **voz masculina o femenina** (elige la voz real) y relación con tu madre. Con eso define su tono/personalidad y **elige su propio nombre**. Luego te saluda por voz.
 - **Wake por nombre**: en modo voz la despiertas con “hola, \<nombre\>”.
 - **Memoria real (RAG)**: recuerda lo que le cuentas (SQLite + embeddings `bge-m3`), hace reflexiones (`reflect`) y mantiene contexto.
 - **Personalidad adaptativa**: ajusta tono/energía según lo que detecta y lo que le dijiste en el onboarding.
-- **Voz**: STT con `whisper-cli` (whisper small, ggml) y TTS con Piper (es/en). Habla español e inglés (elige la voz por idioma).
+- **Voz**: STT con `whisper-cli` (whisper small, ggml) y TTS con Piper (es/en). Puedes elegir voz femenina o masculina (se define en el onboarding). Habla español e inglés.
 - **Visión**: puede capturar un frame de la cámara cuando se lo pides (ffmpeg).
 - **Proactivo con cuidado**: puede hacer seguimiento suave (máx. 1 por conversación).
 - **PWA**: interfaz web instalable en el celular, por WebSocket (HTTP/HTTPS).
@@ -33,8 +33,9 @@ Asistente de voz inspirado en la película *Her*: voz natural, memoria que recue
   - `bin/whisper/whisper-cli.exe`
 - Modelos en `models/` y `voices/`:
   - `models/ggml-small.bin` (whisper)
-  - `voices/es_ES-davefx-medium.onnx` (+ `.json`)
-  - `voices/en_US-lessac-medium.onnx` (+ `.json`)
+  - `voices/es_ES-davefx-medium.onnx` (+ `.json`) (español, masculina)
+  - `voices/es_ES-mls_10246-low.onnx` (+ `.json`) (español, femenina)
+  - `voices/en_US-lessac-medium.onnx` (+ `.json`) (inglés)
 - (Opcional) `ffmpeg` en PATH para visión por cámara.
 - (Opcional, HTTPS) certs mkcert en `certs/localhost+2.pem` y `certs/localhost+2-key.pem`.
 
@@ -86,7 +87,7 @@ Todo es el **mismo binario** (`her.exe`), con modos:
 
 ## Onboarding (primera vez)
 
-Al primer arranque en modo `voice` o `console` hace 3 preguntas (estilo *Her*): si eres social/antisocial, preferencia de voz (usada como rasgo de personalidad) y tu relación con tu madre. Con eso elige su nombre y tono, y lo guarda en `profile.json`.
+Al primer arranque en modo `voice` o `console` hace 3 preguntas (estilo *Her*): si eres social/antisocial, si prefieres voz masculina o femenina, y tu relación con tu madre. Con eso elige su nombre y tono, y **configura la voz real** (femenina/masculina). Todo se guarda en `profile.json`.
 
 - En `serve` usa el perfil existente; si no hay, crea el perfil corriendo `voice` o `console` una vez.
 - Para repetir el onboarding, borra `profile.json`.

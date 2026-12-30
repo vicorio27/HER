@@ -56,6 +56,8 @@ pub struct Profile {
     pub name: String,
     #[serde(default)]
     pub onboarded: bool,
+    #[serde(default = "default_voice")]
+    pub voice: String, // "female" | "male"
     #[serde(default = "default_5")]
     pub formality: serde_json::Value,
     #[serde(default = "default_5")]
@@ -75,6 +77,7 @@ pub struct Profile {
 }
 
 fn default_name() -> String { "H.E.R.".into() }
+fn default_voice() -> String { "female".into() }
 fn default_5() -> serde_json::Value {
     serde_json::json!(5)
 }
@@ -90,6 +93,7 @@ impl Default for Profile {
         Self {
             name: default_name(),
             onboarded: false,
+            voice: default_voice(),
             formality: serde_json::json!(5),
             humor: serde_json::json!(5),
             energy: serde_json::json!(5),
@@ -137,6 +141,7 @@ impl Persona {
     }
 
     pub fn name(&self) -> &str { &self.profile.name }
+    pub fn is_female_voice(&self) -> bool { self.profile.voice != "male" }
 
     pub fn system_prompt(&self) -> String {
         let p = &self.profile;
