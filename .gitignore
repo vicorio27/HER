@@ -16,3 +16,14 @@ __pycache__/
 
 # entorno
 .venv/
+
+# rust build / binarios externos / modelos
+rust/target/
+bin/
+models/
+
+# temporales
+_tmp_tail.txt
+memory.db-shm
+memory.db-wal
+vapid_public.txt
