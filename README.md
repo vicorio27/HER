@@ -16,7 +16,8 @@ Asistente de voz inspirado en la película *Her*: voz natural, memoria que recue
 
 - **Onboarding tipo película**: la primera vez hace 3 preguntas (como OS1 en *Her*) y con eso define su tono/personalidad y **elige su propio nombre**. Luego te saluda por voz.
 - **Wake por nombre**: en modo voz la despiertas con “hola, \<nombre\>”.
-- **Memoria real (RAG)**: recuerda lo que le cuentas (SQLite + embeddings ge-m3), hace reflexiones (eflect) y sigue contexto.
+- **Memoria real (RAG)**: recuerda lo que le cuentas (SQLite + embeddings ge-m3), hace reflexiones (
+eflect) y sigue contexto.
 - **Personalidad adaptativa**: ajusta tono/energía según lo que detecta y lo que le dijiste en el onboarding.
 - **Voz**: STT con whisper-cli (whisper small, ggml) y TTS con Piper (es/en). Habla español e inglés (elige la voz por idioma).
 - **Visión**: puede capturar un frame de la cámara cuando se lo pides (ffmpeg).

@@ -20,8 +20,8 @@ async fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let cmd = args.get(1).map(|s| s.as_str()).unwrap_or("serve");
 
-    // onboarding si es la primera vez (como en Her)
-    if cmd != "bench" && cmd != "prosody" && cmd != "say" {
+    // onboarding interactivo solo en modos de terminal (no en server/pwa)
+    if cmd == "console" || cmd == "voice" {
         maybe_onboard()?;
     }
 

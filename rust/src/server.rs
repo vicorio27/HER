@@ -164,11 +164,13 @@ async fn status(State(hub): State<AppState>) -> Json<serde_json::Value> {
     let brain = hub.brain.clone();
     let memories = tokio::task::spawn_blocking(move || brain.mem_count()).await.unwrap_or(0);
     let clients = *hub.clients.lock().await;
+    let name = hub.brain.name();
     Json(json!({
         "model": config::LLM_MODEL,
         "night": config::is_night(),
         "memories": memories,
         "clients": clients,
+        "name": name,
     }))
 }
 
