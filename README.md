@@ -107,3 +107,4 @@ Pendientes / notas:
 - **Dependencias externas** (no son código Python): Ollama, binarios whisper-cli/piper/fmpeg y los modelos.
 
 El código Python original (her.py, server.py) queda como referencia legacy.
+
