@@ -1,6 +1,14 @@
 # HER
 
-Asistente de voz local con personalidad adaptativa — inspirada en la película *H.E.R.* — corriendo100% en tu máquina (Surface Pro 7+).
+<p align="center">
+  <img src="static/icon-192.png" width="88" alt="H.E.R. — icono">
+</p>
+
+Asistente de voz local con personalidad adaptativa — inspirada en la película *H.E.R.* — corriendo 100% en tu máquina (Surface Pro 7+).
+
+<p align="center">
+  <img src="docs/web-app.png" width="920" alt="App web de H.E.R.: onda de presencia, estado conectada y micrófono">
+</p>
 
 ## Qué hace
 
@@ -42,6 +50,10 @@ python gen_chime.py
 ```powershell
 python her.py
 ```
+
+<p align="center">
+  <img src="docs/wave-widget.png" width="330" alt="Widget de onda de presencia: línea rojo-naranja respirando en reposo">
+</p>
 
 ### App web (PC + celular, instalable)
 
@@ -106,6 +118,7 @@ memory.py     SQLite + bge-m3: facts, utterances, concerns, moments (RAG)
 persona.py    personalidad base + espejo + perfil del usuario
 gen_chime.py  genera voices/chime.wav (presencia)
 gen_icons.py  genera los iconos PWA
+gen_screenshots.py genera las imágenes del README (app web + widget)
 voices/       voces Piper + chime (descargables/generables)
 certs/        certs locales mkcert (HTTPS, no se commitean)
 memory.db     hechos, transcripciones, momentos, seguimientos
