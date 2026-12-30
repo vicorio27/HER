@@ -1,0 +1,13 @@
+# datos personales (nunca al repo)
+memory.db
+profile.json
+conversations.jsonl
+
+# binarios y artefactos
+voices/
+__pycache__/
+*.pyc
+*.wav
+
+# entorno
+.venv/
