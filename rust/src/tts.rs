@@ -30,7 +30,7 @@ pub struct SynthResult {
 }
 
 /// Synthesize text with Piper binary. Returns WAV bytes ready to send to browser.
-pub fn synthesize(lang: Lang, text: &str, emotion: Option<EmotionCfg>, female: bool) -> Result<SynthResult> {
+pub fn synthesize(lang: Lang, text: &str, emotion: Option<EmotionCfg>, voice_id: &str) -> Result<SynthResult> {
     let text = text.trim();
     if text.is_empty() {
         return Err(anyhow!("empty text"));
@@ -39,7 +39,7 @@ pub fn synthesize(lang: Lang, text: &str, emotion: Option<EmotionCfg>, female: b
     if !piper.exists() {
         return Err(anyhow!("piper binary not found at {}", piper.display()));
     }
-    let model = PathBuf::from(config::voice_path(lang, female));
+    let model = PathBuf::from(config::voice_path(lang, voice_id));
     if !model.exists() {
         return Err(anyhow!("voice model not found at {}", model.display()));
     }
@@ -105,7 +105,7 @@ pub fn synthesize(lang: Lang, text: &str, emotion: Option<EmotionCfg>, female: b
 }
 
 /// Convenience: synthesize and return just WAV bytes (what the server sends).
-pub fn synthesize_wav(lang: Lang, text: &str, emotion: Option<EmotionCfg>, female: bool) -> Result<(Vec<u8>, u32)> {
-    let r = synthesize(lang, text, emotion, female)?;
+pub fn synthesize_wav(lang: Lang, text: &str, emotion: Option<EmotionCfg>, voice_id: &str) -> Result<(Vec<u8>, u32)> {
+    let r = synthesize(lang, text, emotion, voice_id)?;
     Ok((r.wav_bytes, r.sample_rate))
 }

@@ -35,6 +35,8 @@ Asistente de voz inspirado en la película *Her*: voz natural, memoria que recue
   - `models/ggml-small.bin` (whisper)
   - `voices/es_ES-davefx-medium.onnx` (+ `.json`) (español, masculina)
   - `voices/es_ES-mls_10246-low.onnx` (+ `.json`) (español, femenina)
+  - `voices/es_ES-mls_9972-low.onnx` (+ `.json`) (español, femenina, alternativa)
+  - `voices/es_AR-daniela-high.onnx` (+ `.json`) (español AR, femenina, alta calidad)
   - `voices/en_US-lessac-medium.onnx` (+ `.json`) (inglés)
 - (Opcional) `ffmpeg` en PATH para visión por cámara.
 - (Opcional, HTTPS) certs mkcert en `certs/localhost+2.pem` y `certs/localhost+2-key.pem`.

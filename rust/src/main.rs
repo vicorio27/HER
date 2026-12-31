@@ -33,8 +33,8 @@ async fn main() -> Result<()> {
         "say" => {
             // quick smoke test: synthesize one line
             let text = args.get(2).map(|s| s.as_str()).unwrap_or("Hola, soy H.E.R.");
-            let female = persona::Persona::load_default().is_female_voice();
-            let (wav, rate) = tts::synthesize_wav(config::Lang::Es, text, None, female)?;
+            let voice = persona::Persona::load_default().voice_id().to_string();
+            let (wav, rate) = tts::synthesize_wav(config::Lang::Es, text, None, &voice)?;
             let out = args.get(3).map(|s| s.as_str()).unwrap_or("out.wav");
             std::fs::write(out, wav)?;
             println!("ok -> {out} ({rate} Hz)");
@@ -138,8 +138,8 @@ fn run_voice() -> Result<()> {
             println!("{}: {reply}", brain.name());
             let lp = brain.last_prosody.lock().unwrap().clone();
             let emotion = tts::emotion_from_prosody(lp.as_ref());
-            let female = brain.is_female_voice();
-            if let Ok((wav, _)) = tts::synthesize_wav(lang, &reply, emotion, female) {
+            let voice = brain.voice_id();
+            if let Ok((wav, _)) = tts::synthesize_wav(lang, &reply, emotion, &voice) {
                 let _ = play_wav_interruptible(&wav);
             }
             let _ = brain.commit(&text, &reply);
@@ -172,8 +172,8 @@ fn run_voice() -> Result<()> {
                     println!("{} [{}]: {}", brain.name(), lang.code(), reply);
                     let lp = brain.last_prosody.lock().unwrap().clone();
                     let emotion = tts::emotion_from_prosody(lp.as_ref());
-                    let female = brain.is_female_voice();
-                    match tts::synthesize_wav(lang, &reply, emotion, female) {
+                    let voice = brain.voice_id();
+                    match tts::synthesize_wav(lang, &reply, emotion, &voice) {
                         Ok((wav, _)) => {
                             match play_wav_interruptible(&wav) {
                                 Ok(true) => { eprintln!("[barge-in] respuesta cortada"); }
@@ -219,8 +219,8 @@ fn run_console() -> Result<()> {
             println!("{}: {reply}", name);
             let lp = brain.last_prosody.lock().unwrap().clone();
             let emotion = tts::emotion_from_prosody(lp.as_ref());
-            let female = brain.is_female_voice();
-            if let Ok((wav, _)) = tts::synthesize_wav(lang, &reply, emotion, female) { let _ = play_wav_bytes(&wav); }
+            let voice = brain.voice_id();
+            if let Ok((wav, _)) = tts::synthesize_wav(lang, &reply, emotion, &voice) { let _ = play_wav_bytes(&wav); }
             let _ = brain.commit(&text, &reply);
             break;
         }
@@ -232,8 +232,8 @@ fn run_console() -> Result<()> {
                 println!("{} [{}]: {}", brain.name(), lang.code(), reply);
                 let lp = brain.last_prosody.lock().unwrap().clone();
                 let emotion = tts::emotion_from_prosody(lp.as_ref());
-                let female = brain.is_female_voice();
-                match tts::synthesize_wav(lang, &reply, emotion, female) {
+                let voice = brain.voice_id();
+                match tts::synthesize_wav(lang, &reply, emotion, &voice) {
                     Ok((wav, _)) => { let _ = play_wav_bytes(&wav); }
                     Err(e) => eprintln!("[tts] {e}"),
                 }
@@ -568,8 +568,8 @@ let result = ollama::chat_once(
 
     // hablar el saludo (usa la voz elegida)
     let lang = config::Lang::Es;
-    let female = persona.is_female_voice();
-    if let Ok((wav, _)) = tts::synthesize_wav(lang, &greeting, None, female) {
+    let voice = persona.voice_id().to_string();
+    if let Ok((wav, _)) = tts::synthesize_wav(lang, &greeting, None, &voice) {
         let _ = play_wav_bytes(&wav);
     }
     Ok(())

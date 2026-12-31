@@ -58,13 +58,25 @@ impl Lang {
     }
 }
 
-pub fn voice_path(lang: Lang, female: bool) -> &'static str {
-    match (lang, female) {
-        (Lang::Es, true) => "voices/es_ES-mls_10246-low.onnx",
-        (Lang::Es, false) => "voices/es_ES-davefx-medium.onnx",
-        (Lang::En, true) => "voices/en_US-lessac-medium.onnx",
-        (Lang::En, false) => "voices/en_US-lessac-medium.onnx", // fallback (solo tenemos esta EN por ahora)
+pub fn voice_path(lang: Lang, voice: &str) -> &'static str {
+    match (lang, voice) {
+        (Lang::Es, "male" | "masculina" | "hombre") => "voices/es_ES-davefx-medium.onnx",
+        (Lang::Es, "es_female_9972" | "9972") => "voices/es_ES-mls_9972-low.onnx",
+        (Lang::Es, "es_female_daniela" | "daniela") => "voices/es_AR-daniela-high.onnx",
+        (Lang::Es, "es_female_10246" | "10246" | "female" | "femenina" | "mujer") => "voices/es_ES-mls_10246-low.onnx",
+        (Lang::En, "male" | "masculina" | "hombre") => "voices/en_US-lessac-medium.onnx",
+        (Lang::En, _) => "voices/en_US-lessac-medium.onnx",
+        // default: femenina
+        (_, _) => "voices/es_ES-mls_10246-low.onnx",
     }
+}
+
+pub fn voice_options_es_female() -> &'static [(&'static str, &'static str)] {
+    &[
+        ("es_female_10246", "Español (ES) - mls_10246 low (suave)"),
+        ("es_female_9972", "Español (ES) - mls_9972 low (suave)"),
+        ("es_female_daniela", "Español (AR) - Daniela high (cálida, alta calidad)"),
+    ]
 }
 
 pub fn whisper_model_path() -> PathBuf {

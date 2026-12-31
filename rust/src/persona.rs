@@ -141,7 +141,8 @@ impl Persona {
     }
 
     pub fn name(&self) -> &str { &self.profile.name }
-    pub fn is_female_voice(&self) -> bool { self.profile.voice != "male" }
+    pub fn voice_id(&self) -> &str { &self.profile.voice }
+    pub fn is_female_voice(&self) -> bool { !self.profile.voice.starts_with("male") && self.profile.voice != "masculina" && self.profile.voice != "hombre" }
 
     pub fn system_prompt(&self) -> String {
         let p = &self.profile;
